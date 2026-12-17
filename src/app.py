@@ -56,22 +56,74 @@ def get_car_regions(race_id: int) -> dict:
         res[int(cn)] = (pref[:2] if pref and pref != "北海道" else ("北海" if pref == "北海道" else ""), reg)
     return res
 
-def split_smart_lines(line_str: str, rdf_sub: pd.DataFrame, car_regs: dict) -> list:
-    # 並び順の車番リストを取得し、スラッシュ区切りがあればそれを使い、なければ地区の切り替わりで自動グループ化
-    if not line_str or not isinstance(line_str, str):
-        ordered = rdf_sub.sort_values("car_number")["car_number"].astype(int).tolist()
+def _auto_build_regional_lines(rdf_sub: pd.DataFrame, car_regs: dict) -> list:
+    ordered = rdf_sub.sort_values("car_number")["car_number"].astype(int).tolist()
+    if rdf_sub.empty:
         return [[c] for c in ordered]
+    grades = "".join(str(x) for x in rdf_sub.get("race_grade", pd.Series(dtype=str)).dropna().unique())
+    rclasses = "".join(str(x) for x in rdf_sub.get("rider_class", pd.Series(dtype=str)).dropna().unique())
+    if "L" in grades or "L" in rclasses:
+        return [[c] for c in ordered]
+    if (not car_regs or not any(v[1] for v in car_regs.values())) and "race_id" in rdf_sub.columns:
+        rid = int(rdf_sub["race_id"].iloc[0])
+        car_regs = get_car_regions(rid)
+    AREA_BLOCK = {
+        "北日本": "北日本",
+        "関東": "関東・南関", "南関": "関東・南関",
+        "中部": "中部・近畿", "近畿": "中部・近畿",
+        "中国": "中四国", "四国": "中四国",
+        "九州": "九州"
+    }
+    buckets = {}
+    cn_blk = {}
+    for _, row in rdf_sub.iterrows():
+        cn = int(row["car_number"])
+        pref, reg = car_regs.get(cn, ("", "")) if isinstance(car_regs, dict) else ("", "")
+        rem = str(row.get("remark", ""))
+        if not reg and pref:
+            reg = PREF_REGION.get(pref, "")
+        if not reg:
+            m_p = re.search(r"府県:([^,、\s]+)", rem)
+            if m_p:
+                reg = PREF_REGION.get(m_p.group(1).strip(), "")
+            if not reg:
+                for p, r in PREF_REGION.items():
+                    if p in rem:
+                        reg = r
+                        break
+        blk = AREA_BLOCK.get(reg, reg if reg else f"SINGLE_{cn}")
+        cn_blk[cn] = blk
+        style_rank = 0 if "脚質:逃" in rem else (1 if "脚質:両" in rem else 2)
+        score = float(row.get("competition_score", 0) or 0)
+        buckets.setdefault(blk, []).append((style_rank, -score, cn))
+    groups = []
+    for blk in list(dict.fromkeys([cn_blk.get(c, f"SINGLE_{c}") for c in ordered])):
+        members = sorted(buckets.get(blk, []))
+        cns = [m[2] for m in members]
+        if len(cns) <= 4:
+            groups.append(cns)
+        else:
+            groups.append(cns[:3])
+            groups.append(cns[3:])
+    return groups if groups else [[c] for c in ordered]
+
+def split_smart_lines(line_str: str, rdf_sub: pd.DataFrame, car_regs: dict) -> list:
+    total_cars = len(rdf_sub)
+    if not line_str or not isinstance(line_str, str) or line_str.strip() in ("", "-", "None", "nan") or "単騎" in line_str or "車" in line_str:
+        return _auto_build_regional_lines(rdf_sub, car_regs)
     cleaned = line_str.replace("←", "").strip()
     if "/" in cleaned:
         groups = []
         for g in cleaned.split("/"):
             nums = [int(x) for x in re.findall(r"([1-9])", g)]
-            if nums: groups.append(nums)
-        if groups: return groups
-
-    nums = [int(x) for x in re.findall(r"([1-9])", cleaned)]
-    if not nums:
-        return [[int(c)] for c in rdf_sub["car_number"].tolist()]
+            if nums:
+                groups.append(nums)
+        if groups:
+            flat_cnt = sum(len(g) for g in groups)
+            if flat_cnt < total_cars or (len(groups) > 1 and all(len(g) == 1 for g in groups)):
+                return _auto_build_regional_lines(rdf_sub, car_regs)
+            return groups
+    return _auto_build_regional_lines(rdf_sub, car_regs)
 
     # 地区グループ（隣り合う地区も連携しやすいブロックとして判定）
     AREA_BLOCK = {"北日本":"北日本", "関東":"関東・南関", "南関":"関東・南関", "中部":"中部・近畿", "近畿":"中部・近畿", "中国":"中四国", "四国":"中四国", "九州":"九州"}
