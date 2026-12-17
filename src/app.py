@@ -27,6 +27,60 @@ def car_html(cn: int) -> str:
     bg, fg, bd = CAR_COLORS.get(int(cn), ("#EEEEEE", "#111111", "#CCCCCC"))
     return f'<span style="display:inline-block;background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:1px 7px;font-weight:bold;font-size:13px;margin-right:3px;">{int(cn)}</span>'
 
+PREF_REGION = {
+    "北海道":"北日本","青森":"北日本","岩手":"北日本","宮城":"北日本","秋田":"北日本","山形":"北日本","福島":"北日本",
+    "茨城":"関東","栃木":"関東","群馬":"関東","埼玉":"関東","東京":"関東","新潟":"関東","山梨":"関東","長野":"関東",
+    "千葉":"南関","神奈川":"南関","静岡":"南関",
+    "富山":"中部","石川":"中部","福井":"中部","岐阜":"中部","愛知":"中部","三重":"中部",
+    "滋賀":"近畿","京都":"近畿","大阪":"近畿","兵庫":"近畿","奈良":"近畿","和歌山":"近畿",
+    "鳥取":"中国","島根":"中国","岡山":"中国","広島":"中国","山口":"中国",
+    "徳島":"四国","香川":"四国","愛媛":"四国","高知":"四国",
+    "福岡":"九州","佐賀":"九州","長崎":"九州","熊本":"九州","大分":"九州","宮崎":"九州","鹿児島":"九州","沖縄":"九州"
+}
+
+def get_car_regions(race_id: int) -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute("SELECT car_number, remark FROM entries WHERE race_id=?", (int(race_id),)).fetchall()
+    conn.close()
+    res = {}
+    for cn, rem in rows:
+        reg = ""
+        for p, r in PREF_REGION.items():
+            if p in str(rem):
+                reg = r; break
+        res[int(cn)] = reg
+    return res
+
+def format_line_with_region(line_str: str, car_regs: dict = None, as_html: bool = True) -> str:
+    if not line_str or not isinstance(line_str, str):
+        return '<span style="color:#888;">並び未確定</span>' if as_html else "-"
+    cleaned = line_str.replace("←", "").strip()
+    groups = [g.strip() for g in cleaned.split("/") if g.strip()] if "/" in cleaned else [cleaned]
+    out = []
+    for g in groups:
+        nums = [int(x) for x in re.findall(r"([1-9])", g)]
+        if not nums: continue
+        regs = list(dict.fromkeys([car_regs.get(n, "") for n in nums if car_regs and car_regs.get(n)]))
+        r_tag = f"({'・'.join(regs[:2])})" if regs else ""
+        if as_html:
+            out.append("-".join(car_html(n) for n in nums) + f'<small style="color:#37474F;font-weight:bold;">{r_tag}</small>')
+        else:
+            out.append("-".join(str(n) for n in nums) + r_tag)
+    sep = " &nbsp;／&nbsp; " if as_html else " / "
+    return ("← " + sep.join(out)) if out else (line_str if not as_html else str(line_str))
+
+def line_html(line_str: str) -> str:
+    if not line_str or not isinstance(line_str, str):
+        return '<span style="color:#888;">並びデータなし</span>'
+    cleaned = line_str.replace("←", "").strip()
+    groups = [g.strip() for g in cleaned.split("/") if g.strip()] if "/" in cleaned else [cleaned]
+    rendered = []
+    for g in groups:
+        nums = [int(x) for x in re.findall(r"([1-9])", g)]
+        if nums:
+            rendered.append("-".join(car_html(n) for n in nums))
+    return "← " + " &nbsp;／&nbsp; ".join(rendered) if rendered else line_str
+
 def combo_html(comb_str: str) -> str:
     parts = re.split(r"([=-])", str(comb_str))
     out = ""
@@ -120,7 +174,9 @@ def run_mc_and_3patterns(rdf, o3, o2, n_sims=1200, seed=42):
     ])
     return sim_df, df_3f, df_2f, scen_df, pats
 
-def run_roi_backtest(df_comp, bundle):
+@st.cache_data(ttl=3600)
+def run_roi_backtest(_df_comp, _bundle):
+    df_comp, bundle = _df_comp, _bundle
     conn = sqlite3.connect(DB_PATH)
     pay_df = pd.read_sql_query("SELECT race_id, bet_type, combination, payout_amount FROM payouts WHERE bet_type IN ('2車複', '3連複')", conn)
     conn.close()
@@ -130,10 +186,11 @@ def run_roi_backtest(df_comp, bundle):
     pay_2f = {(r["race_id"], r["combination"]): r["payout_amount"] for _, r in pay_df[pay_df["bet_type"]=="2車複"].iterrows()}
     pay_3f = {(r["race_id"], r["combination"]): r["payout_amount"] for _, r in pay_df[pay_df["bet_type"]=="3連複"].iterrows()}
     sa, sb, sc = [0,0,0], [0,0,0], [0,0,0]
-    for rid, grp in sub.groupby("race_id"):
-        g = grp.copy().sort_values("car_number")
-        pw = bundle["model_win"].predict_proba(g[bundle["feature_cols"]])[:, 1]
-        g["pred_win_prob"] = pw / pw.sum()
+    sub = sub.sort_values(["race_id", "car_number"]).copy()
+    sub["raw_pw"] = bundle["model_win"].predict_proba(sub[bundle["feature_cols"]])[:, 1]
+    sub["pred_win_prob"] = sub["raw_pw"] / sub.groupby("race_id")["raw_pw"].transform("sum")
+    for rid, g in sub.groupby("race_id", sort=False):
+        if len(g) < 3: continue
         _, (p1_2f, p1_3f), (p2_2f, p2_3f), (p3_2f, p3_3f) = calc_3patterns_combos(g)
         sa[0] += 1
         if (rid, p1_2f) in pay_2f: sa[1] += 1; sa[2] += pay_2f[(rid, p1_2f)]
@@ -163,6 +220,9 @@ def render_mobile_race_card(r_info):
       </div>
       <div style="font-size:13px;margin-bottom:6px;">
         <b>当AI本命:</b> {car_html(r_info['ai_c'])} <b>{r_info['ai_name']}</b> ({r_info['ai_prob']:.0f}%) ｜ <span style="color:#D84315;font-weight:bold;">{r_info['judge']}</span> {r_info['star']}
+      </div>
+      <div style="font-size:12px;color:#1A237E;background:#E8EAF6;padding:5px 8px;border-radius:8px;margin-bottom:5px;">
+        <b>🔗 並び({r_info['n_cars']}車):</b> {r_info['line_html']}
       </div>
       <div style="font-size:12px;color:#444;background:#F5F7FA;padding:6px 8px;border-radius:8px;margin-bottom:6px;">
         <b>4社◎比較:</b> AI:{car_html(r_info['ai_c'])} / Kドリ:{kd_h} / OP:{op_h} / チャリ:{ch_h}
@@ -248,13 +308,17 @@ def main():
             gs = g.sort_values("finish_rank")
             a1, a2, a3 = gs[gs["finish_rank"]==1], gs[gs["finish_rank"]==2], gs[gs["finish_rank"]==3]
             is_comp = not a1.empty
-            res_123 = "未確定" if not is_comp else f"{int(a1.iloc[0]['car_number'])}-{int(a2.iloc[0]['car_number'])}-{int(a3.iloc[0]['car_number'])}"
+            res_123 = "未確定" if not is_comp else f"{int(a1.iloc[0]['car_number'])}-{int(a2.iloc[0]['car_number']) if not a2.empty else '-'}-{int(a3.iloc[0]['car_number']) if not a3.empty else '-'}"
             p2_r, p3_r = df_p[df_p["賭け式"] == "2車複"], df_p[df_p["賭け式"] == "3連複"]
             pay2 = f"{p2_r.iloc[0]['組み合わせ']} ({p2_r.iloc[0]['払戻金_円']:,}円)" if not p2_r.empty else "-"
             pay3 = f"{p3_r.iloc[0]['組み合わせ']} ({p3_r.iloc[0]['払戻金_円']:,}円)" if not p3_r.empty else "-"
 
-            cards.append({"velo": vn, "rnum": rn, "grade": g["race_grade"].iloc[0], "is_comp": is_comp, "res_123": res_123, "ai_c": ai_c, "ai_name": p1["rider_name"], "ai_prob": ai_prob, "judge": judge, "star": star if star!="-" else "", "kd_c": kd_c, "op_c": op_c, "ch_c": ch_c, "c2_s": c2_s, "c3_s": c3_s, "o2_txt": o2_t, "o3_txt": o3_t, "pay2": pay2, "pay3": pay3})
-            rows.append({"競輪場": vn, "R": f"{rn}R", "OP星": star, "当AI本命": f"{CAR_BADGE.get(ai_c,'')} {p1['rider_name']} ({ai_prob:.0f}%)", "Kドリ": CAR_BADGE.get(kd_c, "-") if kd_c!="-" else "-", "OP_AI": CAR_BADGE.get(op_c, "-") if op_c!="-" else "-", "チャリ": CAR_BADGE.get(ch_c, "-") if ch_c!="-" else "-", "判定": judge, "2車複": f"{c2_s} ({o2_t})", "3連複": f"{c3_s} ({o3_t})", "着順": res_123, "2車複払戻": pay2, "3連複払戻": pay3, "_ai": str(ai_c)})
+            l_raw = g["line_formation_pred"].iloc[0] if "line_formation_pred" in g.columns else ""
+            c_regs = get_car_regions(rid)
+            l_h = format_line_with_region(l_raw, c_regs, as_html=True)
+            l_t = format_line_with_region(l_raw, c_regs, as_html=False)
+            cards.append({"velo": vn, "rnum": rn, "n_cars": len(g), "line_html": l_h, "grade": g["race_grade"].iloc[0], "is_comp": is_comp, "res_123": res_123, "ai_c": ai_c, "ai_name": p1["rider_name"], "ai_prob": ai_prob, "judge": judge, "star": star if star!="-" else "", "kd_c": kd_c, "op_c": op_c, "ch_c": ch_c, "c2_s": c2_s, "c3_s": c3_s, "o2_txt": o2_t, "o3_txt": o3_t, "pay2": pay2, "pay3": pay3})
+            rows.append({"競輪場": vn, "R": f"{rn}R", "車立て": f"{len(g)}車", "確定並び(地域連携)": l_t, "OP星": star, "当AI本命": f"{CAR_BADGE.get(ai_c,'')} {p1['rider_name']} ({ai_prob:.0f}%)", "Kドリ": CAR_BADGE.get(kd_c, "-") if kd_c!="-" else "-", "OP_AI": CAR_BADGE.get(op_c, "-") if op_c!="-" else "-", "チャリ": CAR_BADGE.get(ch_c, "-") if ch_c!="-" else "-", "判定": judge, "2車複": f"{c2_s} ({o2_t})", "3連複": f"{c3_s} ({o3_t})", "着順": res_123, "2車複払戻": pay2, "3連複払戻": pay3, "_ai": str(ai_c)})
 
         df_r = pd.DataFrame(rows)
         if not df_r.empty:
@@ -288,6 +352,10 @@ def main():
 
         df_pay, o3, o2 = load_payouts_and_odds(rdf["race_id"].iloc[0])
         sim_df, df_3f, df_2f, scen_df, df_pat = run_mc_and_3patterns(rdf, o3, o2)
+        n_cars = len(rdf)
+        shada_txt = f"{n_cars}車立て（{'重賞・波乱傾向' if n_cars>=9 else '標準・ライン重視'}）"
+        l_str = rdf["line_formation_pred"].iloc[0] if "line_formation_pred" in rdf.columns else ""
+        st.markdown(f'<div style="background:#F0F4F8;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid #1E88E5;"><b>🏟️ レース構成:</b> {shada_txt} &nbsp;｜&nbsp; <b>🔗 確定並び（ライン隊列）:</b> {format_line_with_region(l_str, get_car_regions(rdf['race_id'].iloc[0]), as_html=True)}</div>', unsafe_allow_html=True)
         st.markdown("#### 🎯 AI厳選 3パターン予想（本命・展開・大穴）")
         st.dataframe(df_pat, use_container_width=True, hide_index=True)
 

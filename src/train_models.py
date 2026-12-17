@@ -18,7 +18,7 @@ FEATURE_COLS = [
     "nige_cnt", "makuri_cnt", "sashi_cnt", "mark_cnt",
     "senko_power", "sashi_power", "field_size",
     "score_diff_from_mean", "score_zscore", "score_rank_in_race",
-    "bank_senko_fit", "bank_sashi_fit", "race_senko_count", "line_size", "is_line_head", "is_line_second", "is_tanqi", "line_score_diff"
+    "bank_senko_fit", "bank_sashi_fit", "race_senko_count", "line_size", "is_line_head", "is_line_second", "is_tanqi", "line_score_diff", "is_9cars", "line_share", "is_strongest_line"
 ]
 
 def evaluate_predictions(df_test: pd.DataFrame, prob_win: np.ndarray, prob_quinella: np.ndarray, prob_trio: np.ndarray, model_name: str):

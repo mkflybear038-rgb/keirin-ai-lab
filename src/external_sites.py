@@ -50,7 +50,7 @@ def fetch_external_predictions_for_date(race_date: str):
                         tds = [c.get_text(strip=True) for c in tr.find_all(["th", "td"])]
                         if len(tds) >= 7 and tds[0].isdigit():
                             cn = int(tds[0])
-                            op_data[r_idx]["cars"][cn] = (tds[4] or "-", tds[5] or "-", tds[6] or "-")
+                            op_data[r_idx]["cars"][cn] = (tds[4] or "-", tds[5] or "-", tds[6] or "-", tds[3] or "")
         except Exception:
             pass
 
@@ -91,10 +91,10 @@ def fetch_external_predictions_for_date(race_date: str):
                 continue
             entries = cur.execute("SELECT entry_id, car_number, remark FROM entries WHERE race_id=?", (rid,)).fetchall()
             for eid, cn, rem in entries:
-                base_rem = re.sub(r",OP印:[^,]*|,OP回:[^,]*|,OP穴:[^,]*|,OP星:[^,]*|,CH印:[^,]*", "", rem or "")
-                t_mk, k_mk, a_mk = op_info["cars"].get(cn, ("-", "-", "-"))
+                base_rem = re.sub(r",府県:[^,]*|,OP印:[^,]*|,OP回:[^,]*|,OP穴:[^,]*|,OP星:[^,]*|,CH印:[^,]*", "", rem or "")
+                t_mk, k_mk, a_mk, pref_s = op_info["cars"].get(cn, ("-", "-", "-", ""))
                 ch_mk = ch_cars.get(cn, "-")
-                new_rem = f"{base_rem},OP印:{t_mk},OP回:{k_mk},OP穴:{a_mk},OP星:{op_info['stars']},CH印:{ch_mk}"
+                new_rem = f"{base_rem},府県:{pref_s},OP印:{t_mk},OP回:{k_mk},OP穴:{a_mk},OP星:{op_info['stars']},CH印:{ch_mk}"
                 cur.execute("UPDATE entries SET remark=? WHERE entry_id=?", (new_rem, eid))
             updated_races += 1
 

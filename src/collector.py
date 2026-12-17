@@ -27,8 +27,10 @@ def parse_rider(raw):
     m = re.search(r"/(\d{2})/(\d+)$", c)
     age = int(m.group(1)) if m else None
     pre = c[:m.start()] if m else c
-    name = re.sub(r"(北海道|青\s*森|岩\s*手|宮\s*城|秋\s*田|山\s*形|福\s*島|茨\s*城|栃\s*木|群\s*馬|埼\s*玉|千\s*葉|東\s*京|神奈川|新\s*潟|富\s*山|石\s*川|福\s*井|山\s*梨|長\s*野|岐\s*阜|静\s*岡|愛\s*知|三\s*重|滋\s*賀|京\s*都|大\s*阪|兵\s*庫|奈\s*良|和歌山|鳥\s*取|島\s*根|岡\s*山|広\s*島|山\s*口|徳\s*島|香\s*川|愛\s*媛|高\s*知|福\s*岡|佐\s*賀|長\s*崎|熊\s*本|大\s*分|宮\s*崎|鹿児島|沖\s*縄)$", "", pre).strip()
-    return name, age
+    pm = re.search(r"(北海道|青\s*森|岩\s*手|宮\s*城|秋\s*田|山\s*形|福\s*島|茨\s*城|栃\s*木|群\s*馬|埼\s*玉|千\s*葉|東\s*京|神奈川|新\s*潟|富\s*山|石\s*川|福\s*井|山\s*梨|長\s*野|岐\s*阜|静\s*岡|愛\s*知|三\s*重|滋\s*賀|京\s*都|大\s*阪|兵\s*庫|奈\s*良|和歌山|鳥\s*取|島\s*根|岡\s*山|広\s*島|山\s*口|徳\s*島|香\s*川|愛\s*媛|高\s*知|福\s*岡|佐\s*賀|長\s*崎|熊\s*本|大\s*分|宮\s*崎|鹿児島|沖\s*縄)$", pre)
+    pref = re.sub(r"\s+", "", pm.group(1)) if pm else ""
+    name = pre[:pm.start()].strip() if pm else pre.strip()
+    return name, age, pref
 
 def parse_payouts_fast(soup):
     out = []
@@ -96,21 +98,22 @@ def fetch_and_parse_worker(args):
         cn = to_int(cols[ni - 1])
         if not cn or not (1 <= cn <= 9): continue
         mark_sym = cols[0].strip() if cols[0].strip() in ["◎", "○", "▲", "△", "×", "注"] else "-"
-        rname, age = parse_rider(cols[ni])
+        rname, age, pref = parse_rider(cols[ni])
         rk, tk = res_map.get(cn, (None, None))
-        rem = f"印:{mark_sym},脚質:{cols[ni+2] if len(cols)>ni+2 else ''},逃:{to_int(cols[ni+7]) if len(cols)>ni+7 else 0},捲:{to_int(cols[ni+8]) if len(cols)>ni+8 else 0},差:{to_int(cols[ni+9]) if len(cols)>ni+9 else 0},マ:{to_int(cols[ni+10]) if len(cols)>ni+10 else 0}"
+        rem = f"印:{mark_sym},府県:{pref},脚質:{cols[ni+2] if len(cols)>ni+2 else ''},逃:{to_int(cols[ni+7]) if len(cols)>ni+7 else 0},捲:{to_int(cols[ni+8]) if len(cols)>ni+8 else 0},差:{to_int(cols[ni+9]) if len(cols)>ni+9 else 0},マ:{to_int(cols[ni+10]) if len(cols)>ni+10 else 0}"
         entries.append((cn, rname, cols[ni+1] if len(cols)>ni+1 else None, age, to_float(cols[ni+4]) if len(cols)>ni+4 else None, to_float(cols[-3]), to_float(cols[-2]), to_float(cols[-1]), to_float(cols[ni+3]) if len(cols)>ni+3 else None, rk, tk, rem))
     if len(entries) < 5: return None
 
     lpred = None
-    for el in soup.find_all(["div", "p", "dl", "tr"]):
+    for el in soup.find_all(["div", "dl", "p", "table"]):
         t_el = el.get_text(" ", strip=True)
-        if "並び予想" in t_el and "←" in t_el and len(t_el) < 120:
-            raw_html = re.sub(r"(<span[^>]*space[^>]*>|&nbsp;\s*&nbsp;|<br\s*/?>)", " / ", str(el), flags=re.I)
-            clean_txt = BeautifulSoup(raw_html, "lxml").get_text(" ", strip=True)
-            m_l = re.search(r"←\s*([1-9\s/\-]+)", clean_txt)
+        if ("並び予想" in t_el or "周回予想" in t_el) and "←" in t_el and len(t_el) < 150:
+            raw_h = re.sub(r"(<span[^>]*>|&nbsp;\s*&nbsp;|　)", " / ", str(el), flags=re.I)
+            clean_t = BeautifulSoup(raw_h, "lxml").get_text(" ", strip=True)
+            m_l = re.search(r"←\s*([1-9\s/\-]+)", clean_t)
             if m_l:
-                lpred = "← " + re.sub(r"\s+", " ", m_l.group(1)).strip()
+                parts = [re.sub(r"\s+", "-", p.strip()) for p in m_l.group(1).split("/") if re.sub(r"\s+", "", p)]
+                lpred = "← " + " / ".join(parts)
                 break
 
     m_dist = re.search(r"(\d{4})m", soup.get_text(" ", strip=True))

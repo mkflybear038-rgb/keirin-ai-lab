@@ -110,6 +110,10 @@ def build_dataset(only_completed: bool = True) -> pd.DataFrame:
     df["line_score_diff"] = df["line_mean_score"] - race_mean_score
     df["race_senko_count"] = df.groupby("race_id")["senko_power"].transform(lambda s: (s >= 0.5).sum())
 
+    df["is_9cars"] = (df["field_size"] >= 9).astype(int)
+    df["line_share"] = df["line_size"] / df["field_size"].replace(0, 1)
+    max_line_score = df.groupby("race_id")["line_mean_score"].transform("max")
+    df["is_strongest_line"] = (df["line_mean_score"] >= max_line_score - 0.01).astype(int)
     df["target_win"] = (df["finish_rank"] == 1).astype(int)
     df["target_quinella"] = (df["finish_rank"] <= 2).astype(int)
     df["target_trio"] = (df["finish_rank"] <= 3).astype(int)
