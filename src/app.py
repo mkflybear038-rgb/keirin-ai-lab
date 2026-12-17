@@ -51,6 +51,79 @@ def get_car_regions(race_id: int) -> dict:
         res[int(cn)] = reg
     return res
 
+def split_smart_lines(line_str: str, rdf_sub: pd.DataFrame, car_regs: dict) -> list:
+    # 並び順の車番リストを取得し、スラッシュ区切りがあればそれを使い、なければ地区の切り替わりで自動グループ化
+    if not line_str or not isinstance(line_str, str):
+        ordered = rdf_sub.sort_values("car_number")["car_number"].astype(int).tolist()
+        return [[c] for c in ordered]
+    cleaned = line_str.replace("←", "").strip()
+    if "/" in cleaned:
+        groups = []
+        for g in cleaned.split("/"):
+            nums = [int(x) for x in re.findall(r"([1-9])", g)]
+            if nums: groups.append(nums)
+        if groups: return groups
+
+    nums = [int(x) for x in re.findall(r"([1-9])", cleaned)]
+    if not nums:
+        return [[int(c)] for c in rdf_sub["car_number"].tolist()]
+
+    # 地区グループ（隣り合う地区も連携しやすいブロックとして判定）
+    AREA_BLOCK = {"北日本":"北日本", "関東":"関東・南関", "南関":"関東・南関", "中部":"中部・近畿", "近畿":"中部・近畿", "中国":"中四国", "四国":"中四国", "九州":"九州"}
+    groups, cur = [], [nums[0]]
+    for n in nums[1:]:
+        prev_reg = car_regs.get(cur[-1], ("", ""))[1]
+        curr_reg = car_regs.get(n, ("", ""))[1]
+        b_prev = AREA_BLOCK.get(prev_reg, prev_reg)
+        b_curr = AREA_BLOCK.get(curr_reg, curr_reg)
+        if b_prev and b_prev == b_curr and len(cur) < 4:
+            cur.append(n)
+        else:
+            groups.append(cur)
+            cur = [n]
+    if cur: groups.append(cur)
+    return groups
+
+def build_rich_line_display(line_str: str, rdf_sub: pd.DataFrame, car_regs: dict, as_html: bool = True):
+    groups = split_smart_lines(line_str, rdf_sub, car_regs)
+    score_map = dict(zip(rdf_sub["car_number"].astype(int), rdf_sub["competition_score"].fillna(0)))
+    role_map = {}
+    rendered_groups = []
+
+    for grp in groups:
+        ace_cn = max(grp, key=lambda c: score_map.get(c, 0))
+        regs = list(dict.fromkeys([car_regs.get(c, ("", ""))[1] for c in grp if car_regs.get(c, ("", ""))[1]]))
+        reg_label = "・".join(regs[:2]) if regs else "単騎"
+
+        if len(grp) == 1:
+            c = grp[0]
+            role_map[c] = "単騎（単独）"
+            if as_html:
+                rendered_groups.append(f'{car_html(c)}<small>({car_regs.get(c,("",""))[0]})</small> <span style="background:#E5E7EB;color:#111827;border-radius:4px;padding:1px 5px;font-size:11px;">単騎</span>')
+            else:
+                rendered_groups.append(f"{c}({car_regs.get(c,('',''))[0]})[単騎]")
+        else:
+            pos_names = ["先頭", "番手", "3番手", "4番手"]
+            m_html, m_txt = [], []
+            for idx, c in enumerate(grp):
+                mates = "・".join(f"{m}番" for m in grp if m != c)
+                p_str = pos_names[idx] if idx < len(pos_names) else f"{idx+1}番手"
+                ace_tag = " 👑エース" if c == ace_cn else ""
+                role_map[c] = f"{p_str}{ace_tag}（{mates}と連携）"
+                if as_html:
+                    crown = '<span style="color:#D97706;font-weight:bold;">👑エース</span>' if c == ace_cn else f'<small style="color:#4B5563;">({p_str})</small>'
+                    m_html.append(f'{car_html(c)}<small>({car_regs.get(c,("",""))[0]})</small>{crown}')
+                else:
+                    m_txt.append(f"{c}{'(👑)' if c==ace_cn else ''}")
+            if as_html:
+                rendered_groups.append(f'<span style="background:#DBEAFE;color:#1E3A8A;border-radius:4px;padding:1px 5px;font-size:11px;font-weight:bold;margin-right:3px;">{reg_label}{len(grp)}車</span>' + " － ".join(m_html))
+            else:
+                rendered_groups.append(f"[{reg_label}{len(grp)}車]" + "-".join(m_txt))
+
+    sep = " &nbsp;<b>／</b>&nbsp; " if as_html else " / "
+    disp_str = ("← " + sep.join(rendered_groups)) if rendered_groups else "-"
+    return disp_str, role_map
+
 def format_line_with_region(line_str: str, car_regs: dict = None, as_html: bool = True) -> str:
     if not line_str or not isinstance(line_str, str):
         return '<span style="color:#888;">並び未確定</span>' if as_html else "-"
@@ -114,7 +187,7 @@ def get_tag(rem, key):
     return m.group(1) if (m and m.group(1)) else "-"
 
 def fmt_odds(comb, od, fb):
-    return f"{comb} ({od[comb]:.1f}倍)" if (comb in od and od[comb] < 9000) else f"{comb} (目安{fb:.1f}倍)"
+    return f"{comb} ({od[comb]:.1f}倍)" if (comb in od and od[comb] < 9000) else f"{comb} (オッズ未発売・AI想定{fb:.1f}倍)"
 def calc_3patterns_combos(rdf):
     st_len = rdf["straight_length"].iloc[0]
     rk = rdf.sort_values("pred_win_prob", ascending=False).reset_index(drop=True)
@@ -162,8 +235,8 @@ def run_mc_and_3patterns(rdf, o3, o2, n_sims=1200, seed=42):
             else: sc["波乱・単騎台頭"] += 1
 
     sim_df = pd.DataFrame({"車番": cars, "選手名": names, "展開込_1着率(%)": np.round(rc[:,0]/n_sims*100,1), "3着以内率(%)": np.round(rc.sum(axis=1)/n_sims*100,1)})
-    df_3f = pd.DataFrame([{"3連複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o3[k]:.1f}倍" if (k in o3 and o3[k]<9000) else f"目安{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(tf.items(), key=lambda x:x[1], reverse=True)[:8])])
-    df_2f = pd.DataFrame([{"2車複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o2[k]:.1f}倍" if (k in o2 and o2[k]<9000) else f"目安{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(nf.items(), key=lambda x:x[1], reverse=True)[:8])])
+    df_3f = pd.DataFrame([{"3連複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o3[k]:.1f}倍" if (k in o3 and o3[k]<9000) else f"オッズ未発売・AI想定{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(tf.items(), key=lambda x:x[1], reverse=True)[:8])])
+    df_2f = pd.DataFrame([{"2車複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o2[k]:.1f}倍" if (k in o2 and o2[k]<9000) else f"オッズ未発売・AI想定{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(nf.items(), key=lambda x:x[1], reverse=True)[:8])])
     scen_df = pd.DataFrame([{"展開パターン": k, "発生確率(%)": round(v/n_sims*100,1)} for k,v in sc.items()])
 
     (p1, p2, p3, c_top, ana, st_len), (p1_2f, p1_3f), (p2_2f, p2_3f), (p3_2f, p3_3f) = calc_3patterns_combos(rdf)
@@ -271,7 +344,7 @@ def main():
         mc1, mc2 = st.columns(2)
         velos = sorted(df[df["race_date"] == target_date]["velodrome_name"].unique())
         msv = mc1.selectbox("競輪場", ["全競輪場まとめて表示"] + velos, key=f"{key_prefix}_velo")
-        flt = mc2.selectbox("🔍 絞り込み", ["すべて表示（確定＋未確定）", "⏳ 未確定（これから発走のみ）", "✅ 確定済み（結果ありのみ）", "🔥 3社以上本命一致", "⭐ OP自信度★★★", "🎯 当AI本命確率40%以上"], key=f"{key_prefix}_flt")
+        flt = mc2.selectbox("🔍 絞り込み", ["📋 本日の全レース（発走前＋発走済み）", "🚴 発走前（これから始まるレース）", "🏁 発走済み（結果確定レース）", "🔥 3社以上本命一致", "⭐ OP自信度★★★", "🎯 当AI本命確率40%以上"], key=f"{key_prefix}_flt")
 
         sub_df = df[df["race_date"] == target_date].copy()
         if msv != "全競輪場まとめて表示": sub_df = sub_df[sub_df["velodrome_name"] == msv]
@@ -288,8 +361,8 @@ def main():
             c2_s = "=".join(map(str, sorted([int(p1["car_number"]), int(p2["car_number"])])))
             c3_s = "=".join(map(str, sorted([int(p1["car_number"]), int(p2["car_number"]), int(p3["car_number"])])))
             df_p, o3, o2 = load_payouts_and_odds(rid)
-            o2_t = f"{o2[c2_s]:.1f}倍" if (c2_s in o2 and o2[c2_s]<9000) else f"目安{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*2.5,0.05),1)}倍"
-            o3_t = f"{o3[c3_s]:.1f}倍" if (c3_s in o3 and o3[c3_s]<9000) else f"目安{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*p3['pred_win_prob']*8.0,0.02),1)}倍"
+            o2_t = f"{o2[c2_s]:.1f}倍" if (c2_s in o2 and o2[c2_s]<9000) else f"オッズ未発売・AI想定{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*2.5,0.05),1)}倍"
+            o3_t = f"{o3[c3_s]:.1f}倍" if (c3_s in o3 and o3[c3_s]<9000) else f"オッズ未発売・AI想定{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*p3['pred_win_prob']*8.0,0.02),1)}倍"
 
             kd_c = int(rk[rk["kd_mark"]=="◎"].iloc[0]["car_number"]) if not rk[rk["kd_mark"]=="◎"].empty else "-"
             op_c = int(rk[rk["op_mark"]=="◎"].iloc[0]["car_number"]) if not rk[rk["op_mark"]=="◎"].empty else "-"
@@ -303,8 +376,8 @@ def main():
             gs = g.sort_values("finish_rank")
             a1, a2, a3 = gs[gs["finish_rank"]==1], gs[gs["finish_rank"]==2], gs[gs["finish_rank"]==3]
             is_comp = not a1.empty
-            if flt == "⏳ 未確定（これから発走のみ）" and is_comp: continue
-            if flt == "✅ 確定済み（結果ありのみ）" and not is_comp: continue
+            if flt == "🚴 発走前（これから始まるレース）" and is_comp: continue
+            if flt == "🏁 発走済み（結果確定レース）" and not is_comp: continue
             if flt == "🔥 3社以上本命一致" and agree < 2: continue
             if flt == "⭐ OP自信度★★★" and "★★★" not in star: continue
             if flt == "🎯 当AI本命確率40%以上" and ai_prob < 40.0: continue
@@ -316,8 +389,8 @@ def main():
 
             l_raw = g["line_formation_pred"].iloc[0] if "line_formation_pred" in g.columns else ""
             c_regs = get_car_regions(rid)
-            l_h = format_line_with_region(l_raw, c_regs, as_html=True)
-            l_t = format_line_with_region(l_raw, c_regs, as_html=False)
+            l_h, _ = build_rich_line_display(l_raw, g, c_regs, as_html=True)
+            l_t, _ = build_rich_line_display(l_raw, g, c_regs, as_html=False)
 
             cards.append({"velo": vn, "rnum": rn, "n_cars": len(g), "line_html": l_h, "grade": g["race_grade"].iloc[0], "is_comp": is_comp, "res_123": res_123, "ai_c": ai_c, "ai_name": p1["rider_name"], "ai_prob": ai_prob, "judge": judge, "star": star if star!="-" else "", "kd_c": kd_c, "op_c": op_c, "ch_c": ch_c, "c2_s": c2_s, "c3_s": c3_s, "o2_txt": o2_t, "o3_txt": o3_t, "pay2": pay2, "pay3": pay3})
             rows.append({"競輪場": vn, "R": f"{rn}R", "車立て": f"{len(g)}車", "確定並び(地域連携)": l_t, "OP星": star, "当AI本命": f"{CAR_BADGE.get(ai_c,'')} {p1['rider_name']} ({ai_prob:.0f}%)", "Kドリ": CAR_BADGE.get(kd_c, "-") if kd_c!="-" else "-", "OP_AI": CAR_BADGE.get(op_c, "-") if op_c!="-" else "-", "チャリ": CAR_BADGE.get(ch_c, "-") if ch_c!="-" else "-", "判定": judge, "2車複": f"{c2_s} ({o2_t})", "3連複": f"{c3_s} ({o3_t})", "着順": res_123, "2車複払戻": pay2, "3連複払戻": pay3, "_ai": str(ai_c)})
@@ -354,7 +427,10 @@ def main():
 
     with t1:
         c1, c2, c3 = st.columns(3)
-        sd = c1.selectbox("開催日", all_dates, index=def_idx, key="s_date")
+        t1_dates = sorted(df["race_date"].unique(), reverse=True)
+        t1_today = datetime.now(JST).strftime("%Y-%m-%d")
+        t1_idx = t1_dates.index(t1_today) if t1_today in t1_dates else 0
+        sd = c1.selectbox("開催日", t1_dates, index=t1_idx, key="s_date")
         sv = c2.selectbox("競輪場", sorted(df[df["race_date"] == sd]["velodrome_name"].unique()), key="s_velo")
         sr = c3.selectbox("レース番号", sorted(df[(df["race_date"] == sd) & (df["velodrome_name"] == sv)]["race_number"].unique()), format_func=lambda x: f"{x}R", key="s_rnum")
 
@@ -369,17 +445,17 @@ def main():
         n_cars = len(rdf)
         shada_txt = f"{n_cars}車立て（{'重賞・波乱傾向' if n_cars>=9 else '標準・ライン重視'}）"
         l_str = rdf["line_formation_pred"].iloc[0] if "line_formation_pred" in rdf.columns else ""
-        st.markdown(f'<div style="background:#F0F4F8;color:#111827;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid #1E88E5;"><b>🏟️ レース構成:</b> {shada_txt} &nbsp;｜&nbsp; <b>🔗 確定並び（ライン隊列）:</b> {format_line_with_region(l_str, get_car_regions(rdf['race_id'].iloc[0]), as_html=True)}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div style="background:#F0F4F8;color:#111827;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid #1E88E5;"><b>🏟️ レース構成:</b> {shada_txt} &nbsp;｜&nbsp; <b>🔗 確定並び（ライン隊列）:</b> {build_rich_line_display(l_str, rdf, get_car_regions(rdf['race_id'].iloc[0]), as_html=True)[0]}</div>', unsafe_allow_html=True)
         st.markdown("#### 🎯 AI厳選 3パターン予想（本命・展開・大穴）")
         st.dataframe(df_pat, use_container_width=True, hide_index=True)
 
         c_regs_d = get_car_regions(rdf["race_id"].iloc[0])
         m = rdf.merge(sim_df, left_on=["car_number", "rider_name"], right_on=["車番", "選手名"]).sort_values("pred_win_prob", ascending=False).reset_index(drop=True)
-        pos_labels = {0: "単騎", 1: "①先頭", 2: "②番手", 3: "③3番手", 4: "④4番手"}
+        _, role_map_d = build_rich_line_display(l_str, rdf, c_regs_d, as_html=False)
         disp = pd.DataFrame({
             "人気": [f"{i+1}番" for i in range(len(m))], "車番": [CAR_BADGE.get(int(c), str(c)) for c in m["car_number"]], "選手名": m["rider_name"],
             "出身(地区)": [f"{c_regs_d.get(int(c),('',''))[0]}({c_regs_d.get(int(c),('',''))[1]})" if c_regs_d.get(int(c),('',''))[0] else "-" for c in m["car_number"]],
-            "ライン役割": ["単騎" if int(sz)<=1 else f"{pos_labels.get(int(ps), str(ps)+'番手')}({int(sz)}車)" for sz, ps in zip(m.get("line_size", [1]*len(m)), m.get("line_pos", [0]*len(m)))],
+            "ライン連携・役割": [role_map_d.get(int(c), "-") for c in m["car_number"]],
             "Kドリ": m["kd_mark"], "OP的": m["op_mark"], "OP穴": m["op_ana"], "チャリ": m["ch_mark"],
             "1着率(%)": np.round(m["pred_win_prob"]*100, 1), "3着内(%)": m["3着以内率(%)"],
             "着順": ["未確定" if pd.isna(r) else f"{int(r)}着" for r in m["finish_rank"]]

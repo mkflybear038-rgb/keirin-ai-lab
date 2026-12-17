@@ -122,13 +122,27 @@ def fetch_and_parse_worker(args):
     odds_list = []
     for tbl in tables:
         if len(tbl.find_all("tr")) < 5: continue
+        hdr_txt = re.sub(r"\s+", "", tbl.get_text())
+        prev_el = tbl.find_previous(["h2", "h3", "h4", "div", "p"])
+        prev_txt = re.sub(r"\s+", "", prev_el.get_text()) if prev_el else ""
+        context_txt = hdr_txt[:40] + prev_txt[:40]
+        if "ワイド" in context_txt or "2車単" in context_txt or "3連単" in context_txt:
+            continue
+        is_3f = "3連複" in context_txt
+        is_2f = "2車複" in context_txt
+        if not (is_3f or is_2f):
+            continue
         for r in tbl.find_all("tr"):
-            tds = [re.sub(r"\s+", "", c.get_text()) for c in r.find_all(["th", "td"])]
-            if len(tds) >= 2:
-                m3 = re.match(r"^(\d=\d=\d)(\d+(?:\.\d+)?)$", tds[1])
-                if m3: odds_list.append(("3連複オッズ", m3.group(1), int(round(float(m3.group(2))*100))))
-                m2 = re.match(r"^(\d=\d)(\d+(?:\.\d+)?)$", tds[1])
-                if m2: odds_list.append(("2車複オッズ", m2.group(1), int(round(float(m2.group(2))*100))))
+            tds = [re.sub(r"\s+", "", col.get_text()) for col in r.find_all(["th", "td"])]
+            for cell in tds:
+                if is_3f:
+                    m3 = re.match(r"^([1-9]=[1-9]=[1-9])(\d+\.\d+)$", cell)
+                    if m3 and 1.0 <= float(m3.group(2)) < 9000:
+                        odds_list.append(("3連複オッズ", m3.group(1), int(round(float(m3.group(2))*100))))
+                if is_2f:
+                    m2 = re.match(r"^([1-9]=[1-9])(\d+\.\d+)$", cell)
+                    if m2 and 1.0 <= float(m2.group(2)) < 9000:
+                        odds_list.append(("2車複オッズ", m2.group(1), int(round(float(m2.group(2))*100))))
 
     return (clean_url, rdate, velo, rnum, rgrade, dist, lpred, entries, payouts, odds_list)
 def save_parsed_batch(parsed_items, conn):
