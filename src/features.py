@@ -5,32 +5,46 @@ from pathlib import Path
 
 DB_PATH = Path("data/keirin_ai_lab.db")
 
-def parse_line_info(line_str: str, car_numbers: list) -> dict:
+PREF_BLOCK_F = {
+    "北海道":"北日本","青森":"北日本","岩手":"北日本","宮城":"北日本","秋田":"北日本","山形":"北日本","福島":"北日本",
+    "茨城":"関東南関","栃木":"関東南関","群馬":"関東南関","埼玉":"関東南関","東京":"関東南関","新潟":"関東南関","山梨":"関東南関","長野":"関東南関","千葉":"関東南関","神奈川":"関東南関","静岡":"関東南関",
+    "富山":"中部近畿","石川":"中部近畿","福井":"中部近畿","岐阜":"中部近畿","愛知":"中部近畿","三重":"中部近畿","滋賀":"中部近畿","京都":"中部近畿","大阪":"中部近畿","兵庫":"中部近畿","奈良":"中部近畿","和歌山":"中部近畿",
+    "鳥取":"中四国","島根":"中四国","岡山":"中四国","広島":"中四国","山口":"中四国","徳島":"中四国","香川":"中四国","愛媛":"中四国","高知":"中四国",
+    "福岡":"九州","佐賀":"九州","長崎":"九州","熊本":"九州","大分":"九州","宮崎":"九州","鹿児島":"九州","沖縄":"九州"
+}
+
+def parse_line_info(line_str: str, car_numbers: list, remarks: list = None) -> dict:
     info = {cn: {"line_size": 1, "line_pos": 0, "line_id": cn} for cn in car_numbers}
     if not line_str or not isinstance(line_str, str):
         return info
     cleaned = line_str.replace("←", "").strip()
-    # スラッシュ(/)またはハイフン区切り、2つ以上の空白でライングループを分割
+    groups = []
     if "/" in cleaned:
-        groups = [g.strip() for g in cleaned.split("/") if g.strip()]
-    elif re.search(r"\s{2,}", cleaned):
-        groups = [g.strip() for g in re.split(r"\s{2,}", cleaned) if g.strip()]
+        for g in cleaned.split("/"):
+            nums = [int(x) for x in re.findall(r"([1-9])", g)]
+            if nums: groups.append(nums)
     else:
-        # 1スペース区切りの場合は単一表記として各車番を抽出
-        groups = [cleaned]
+        nums = [int(x) for x in re.findall(r"([1-9])", cleaned)]
+        if nums:
+            blk_map = {}
+            if remarks:
+                for cn, rem in zip(car_numbers, remarks):
+                    for p, b in PREF_BLOCK_F.items():
+                        if p in str(rem): blk_map[cn] = b; break
+            cur = [nums[0]]
+            for n in nums[1:]:
+                bp, bc = blk_map.get(cur[-1], ""), blk_map.get(n, "")
+                if bp and bp == bc and len(cur) < 4:
+                    cur.append(n)
+                else:
+                    groups.append(cur); cur = [n]
+            if cur: groups.append(cur)
 
-    for g_idx, grp in enumerate(groups):
-        nums = [int(x) for x in re.findall(r"([1-9])", grp)]
-        if not nums:
-            continue
+    for g_idx, nums in enumerate(groups):
         size = len(nums)
         for idx, cn in enumerate(nums):
             if cn in info:
-                info[cn] = {
-                    "line_size": size,
-                    "line_pos": 0 if size == 1 else (idx + 1),
-                    "line_id": g_idx + 1
-                }
+                info[cn] = {"line_size": size, "line_pos": 0 if size == 1 else (idx + 1), "line_id": g_idx + 1}
     return info
 
 def build_dataset(only_completed: bool = True) -> pd.DataFrame:
@@ -94,7 +108,7 @@ def build_dataset(only_completed: bool = True) -> pd.DataFrame:
     for _, grp in df.groupby("race_id", sort=False):
         l_str = grp["line_formation_pred"].iloc[0]
         c_list = grp["car_number"].tolist()
-        parsed = parse_line_info(l_str, c_list)
+        parsed = parse_line_info(l_str, c_list, grp['remark'].tolist())
         for cn in c_list:
             line_sizes.append(parsed[cn]["line_size"])
             line_positions.append(parsed[cn]["line_pos"])

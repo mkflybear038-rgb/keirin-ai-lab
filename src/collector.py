@@ -202,22 +202,39 @@ def collect_past_days(days: int = 7):
     print(f"過去{days}日分の高速収集完了！ 合計保存: {total_saved}レース")
     return total_saved
 
-def collect_upcoming_races(max_races=100):
+def collect_upcoming_races(max_races=200):
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     s = make_session()
     total_saved = 0
     for day_offset in [0, 1]:
         dt = datetime.now(JST) + timedelta(days=day_offset)
+        d_compact = dt.strftime("%Y%m%d")
+        base_u = f"{BASE_DOMAIN}/racecard/{dt.strftime('%Y/%m/%d')}/"
         try:
-            r = s.get(f"{BASE_DOMAIN}/racecard/{dt.strftime('%Y/%m/%d')}/", timeout=15)
+            r = s.get(base_u, timeout=15)
             r.encoding = r.apparent_encoding
             soup = BeautifulSoup(r.text, "lxml")
         except Exception:
             continue
-        urls = list(dict.fromkeys([(h if h.startswith("http") else BASE_DOMAIN+h).split("?")[0].rstrip("/")+"/" for a in soup.find_all("a", href=True) for h in [a["href"]] if "/racedetail/" in h and re.search(r"/\d{16}/?$", h.split("?")[0])]))
+        v_urls, r_urls = set(), set()
+        for a in soup.find_all("a", href=True):
+            fu = (a["href"] if a["href"].startswith("http") else BASE_DOMAIN + a["href"]).split("?")[0].rstrip("/") + "/"
+            if re.search(r"/racedetail/\d{16}/$", fu): r_urls.add(fu)
+            elif re.search(r"/racecard/\d{2}/\d{12}/$", fu): v_urls.add(fu)
+        for vu in sorted(v_urls):
+            try:
+                time.sleep(0.2)
+                rv = s.get(vu, timeout=15)
+                rv.encoding = rv.apparent_encoding
+                sv = BeautifulSoup(rv.text, "lxml")
+                for a in sv.find_all("a", href=True):
+                    if re.search(r"/racedetail/\d{16}/$", a["href"].split("?")[0].rstrip("/") + "/"):
+                        r_urls.add((a["href"] if a["href"].startswith("http") else BASE_DOMAIN + a["href"]).split("?")[0].rstrip("/") + "/")
+            except Exception:
+                pass
         todo = []
-        for u in urls[:max_races]:
+        for u in sorted(r_urls)[:max_races]:
             ex = cur.execute("SELECT race_id FROM races WHERE source_url=?", (u,)).fetchone()
             if ex and cur.execute("SELECT 1 FROM entries WHERE race_id=? AND finish_rank IS NOT NULL LIMIT 1", (ex[0],)).fetchone():
                 continue

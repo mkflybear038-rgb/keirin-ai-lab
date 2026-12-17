@@ -44,11 +44,16 @@ def get_car_regions(race_id: int) -> dict:
     conn.close()
     res = {}
     for cn, rem in rows:
-        reg = ""
-        for p, r in PREF_REGION.items():
-            if p in str(rem):
-                reg = r; break
-        res[int(cn)] = reg
+        pref, reg = "", ""
+        m_p = re.search(r"府県:([^,]*)", str(rem))
+        if m_p and m_p.group(1):
+            pref = m_p.group(1).strip()
+            reg = PREF_REGION.get(pref, "")
+        if not pref:
+            for p, r in PREF_REGION.items():
+                if p in str(rem):
+                    pref, reg = p, r; break
+        res[int(cn)] = (pref[:2] if pref and pref != "北海道" else ("北海" if pref == "北海道" else ""), reg)
     return res
 
 def split_smart_lines(line_str: str, rdf_sub: pd.DataFrame, car_regs: dict) -> list:
@@ -187,7 +192,7 @@ def get_tag(rem, key):
     return m.group(1) if (m and m.group(1)) else "-"
 
 def fmt_odds(comb, od, fb):
-    return f"{comb} ({od[comb]:.1f}倍)" if (comb in od and od[comb] < 9000) else f"{comb} (オッズ未発売・AI想定{fb:.1f}倍)"
+    return f"{comb} ({od[comb]:.1f}倍)" if (comb in od and od[comb] < 9000) else f"{comb} (オッズ未確定)"
 def calc_3patterns_combos(rdf):
     st_len = rdf["straight_length"].iloc[0]
     rk = rdf.sort_values("pred_win_prob", ascending=False).reset_index(drop=True)
@@ -235,8 +240,8 @@ def run_mc_and_3patterns(rdf, o3, o2, n_sims=1200, seed=42):
             else: sc["波乱・単騎台頭"] += 1
 
     sim_df = pd.DataFrame({"車番": cars, "選手名": names, "展開込_1着率(%)": np.round(rc[:,0]/n_sims*100,1), "3着以内率(%)": np.round(rc.sum(axis=1)/n_sims*100,1)})
-    df_3f = pd.DataFrame([{"3連複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o3[k]:.1f}倍" if (k in o3 and o3[k]<9000) else f"オッズ未発売・AI想定{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(tf.items(), key=lambda x:x[1], reverse=True)[:8])])
-    df_2f = pd.DataFrame([{"2車複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o2[k]:.1f}倍" if (k in o2 and o2[k]<9000) else f"オッズ未発売・AI想定{round(n_sims/max(v,1),1)}倍"} for i,(k,v) in enumerate(sorted(nf.items(), key=lambda x:x[1], reverse=True)[:8])])
+    df_3f = pd.DataFrame([{"3連複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o3[k]:.1f}倍" if (k in o3 and o3[k]<9000) else "オッズ未確定"} for i,(k,v) in enumerate(sorted(tf.items(), key=lambda x:x[1], reverse=True)[:8])])
+    df_2f = pd.DataFrame([{"2車複買い目": k, "AI人気": f"{i+1}番人気", "的中確率(%)": round(v/n_sims*100,1), "オッズ": f"{o2[k]:.1f}倍" if (k in o2 and o2[k]<9000) else "オッズ未確定"} for i,(k,v) in enumerate(sorted(nf.items(), key=lambda x:x[1], reverse=True)[:8])])
     scen_df = pd.DataFrame([{"展開パターン": k, "発生確率(%)": round(v/n_sims*100,1)} for k,v in sc.items()])
 
     (p1, p2, p3, c_top, ana, st_len), (p1_2f, p1_3f), (p2_2f, p2_3f), (p3_2f, p3_3f) = calc_3patterns_combos(rdf)
@@ -280,7 +285,7 @@ def run_roi_backtest(_df_comp, _bundle):
 def render_mobile_race_card(r_info):
     s_bg = "#E8F5E9" if r_info["is_comp"] else "#FFF8E1"
     s_fg = "#2E7D32" if r_info["is_comp"] else "#F57F17"
-    s_txt = f"確定 {r_info['res_123']}" if r_info["is_comp"] else "発走前・予想"
+    s_txt = f"🏁 終了済み（結果: {r_info['res_123']}）" if r_info["is_comp"] else "🚴 発走前（未確定）"
     pay_html = f'<div style="margin-top:6px;font-size:12px;color:#1B5E20;font-weight:bold;">💰 確定払戻: 2車複 {r_info["pay2"]} ／ 3連複 {r_info["pay3"]}</div>' if r_info["is_comp"] else ""
     kd_h = car_html(r_info['kd_c']) if r_info['kd_c'] != '-' else '-'
     op_h = car_html(r_info['op_c']) if r_info['op_c'] != '-' else '-'
@@ -301,8 +306,8 @@ def render_mobile_race_card(r_info):
         <b>4社◎比較:</b> AI:{car_html(r_info['ai_c'])} / Kドリ:{kd_h} / OP:{op_h} / チャリ:{ch_h}
       </div>
       <div style="display:flex;justify-content:space-between;font-size:13px;padding-top:4px;border-top:1px dashed #EEE;">
-        <div><b>2車複:</b> {combo_html(r_info['c2_s'])} <small>({r_info['o2_txt']})</small></div>
-        <div><b>3連複:</b> {combo_html(r_info['c3_s'])} <small>({r_info['o3_txt']})</small></div>
+        <div><b>2車複予想:</b> {combo_html(r_info['c2_s'])} <small>{"" if (r_info["is_comp"] and "未確定" in r_info["o2_txt"]) else f"({r_info['o2_txt']})"}</small></div>
+        <div><b>3連複予想:</b> {combo_html(r_info['c3_s'])} <small>{"" if (r_info["is_comp"] and "未確定" in r_info["o3_txt"]) else f"({r_info['o3_txt']})"}</small></div>
       </div>
       {pay_html}
     </div>
@@ -361,8 +366,8 @@ def main():
             c2_s = "=".join(map(str, sorted([int(p1["car_number"]), int(p2["car_number"])])))
             c3_s = "=".join(map(str, sorted([int(p1["car_number"]), int(p2["car_number"]), int(p3["car_number"])])))
             df_p, o3, o2 = load_payouts_and_odds(rid)
-            o2_t = f"{o2[c2_s]:.1f}倍" if (c2_s in o2 and o2[c2_s]<9000) else f"オッズ未発売・AI想定{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*2.5,0.05),1)}倍"
-            o3_t = f"{o3[c3_s]:.1f}倍" if (c3_s in o3 and o3[c3_s]<9000) else f"オッズ未発売・AI想定{round(1.0/max(p1['pred_win_prob']*p2['pred_win_prob']*p3['pred_win_prob']*8.0,0.02),1)}倍"
+            o2_t = f"{o2[c2_s]:.1f}倍" if (c2_s in o2 and o2[c2_s]<9000) else "オッズ未確定"
+            o3_t = f"{o3[c3_s]:.1f}倍" if (c3_s in o3 and o3[c3_s]<9000) else "オッズ未確定"
 
             kd_c = int(rk[rk["kd_mark"]=="◎"].iloc[0]["car_number"]) if not rk[rk["kd_mark"]=="◎"].empty else "-"
             op_c = int(rk[rk["op_mark"]=="◎"].iloc[0]["car_number"]) if not rk[rk["op_mark"]=="◎"].empty else "-"
@@ -395,12 +400,16 @@ def main():
             cards.append({"velo": vn, "rnum": rn, "n_cars": len(g), "line_html": l_h, "grade": g["race_grade"].iloc[0], "is_comp": is_comp, "res_123": res_123, "ai_c": ai_c, "ai_name": p1["rider_name"], "ai_prob": ai_prob, "judge": judge, "star": star if star!="-" else "", "kd_c": kd_c, "op_c": op_c, "ch_c": ch_c, "c2_s": c2_s, "c3_s": c3_s, "o2_txt": o2_t, "o3_txt": o3_t, "pay2": pay2, "pay3": pay3})
             rows.append({"競輪場": vn, "R": f"{rn}R", "車立て": f"{len(g)}車", "確定並び(地域連携)": l_t, "OP星": star, "当AI本命": f"{CAR_BADGE.get(ai_c,'')} {p1['rider_name']} ({ai_prob:.0f}%)", "Kドリ": CAR_BADGE.get(kd_c, "-") if kd_c!="-" else "-", "OP_AI": CAR_BADGE.get(op_c, "-") if op_c!="-" else "-", "チャリ": CAR_BADGE.get(ch_c, "-") if ch_c!="-" else "-", "判定": judge, "2車複": f"{c2_s} ({o2_t})", "3連複": f"{c3_s} ({o3_t})", "着順": res_123, "2車複払戻": pay2, "3連複払戻": pay3, "_ai": str(ai_c)})
 
+        # 🏁 終了済み（着順確定）を最上部に表示し、その中で競輪場・レース番号順に並べる
+        cards.sort(key=lambda x: (0 if x["is_comp"] else 1, x["velo"], int(x["rnum"])))
+        rows.sort(key=lambda x: (0 if x["着順"] != "未確定" else 1, x["競輪場"], int(str(x["R"]).replace("R", ""))))
+
         df_r = pd.DataFrame(rows)
         if not df_r.empty:
             cr = df_r[df_r["着順"] != "未確定"]
             tc = len(cr)
             k1, k2, k3, k4 = st.columns(4)
-            k1.metric("📊 レース内訳", f"確定{tc}R / 未確定{len(df_r)-tc}R")
+            k1.metric("📊 本日進行状況", f"🏁終了{tc}R / 🚴発走前{len(df_r)-tc}R")
             if tc > 0:
                 h1 = sum(1 for _, r in cr.iterrows() if str(r["着順"]).split("-")[0] == r["_ai"])
                 h2 = sum(1 for _, r in cr.iterrows() if r["2車複"].split(" ")[0] == r["2車複払戻"].split(" ")[0] and r["2車複払戻"] != "-")
@@ -432,7 +441,17 @@ def main():
         t1_idx = t1_dates.index(t1_today) if t1_today in t1_dates else 0
         sd = c1.selectbox("開催日", t1_dates, index=t1_idx, key="s_date")
         sv = c2.selectbox("競輪場", sorted(df[df["race_date"] == sd]["velodrome_name"].unique()), key="s_velo")
-        sr = c3.selectbox("レース番号", sorted(df[(df["race_date"] == sd) & (df["velodrome_name"] == sv)]["race_number"].unique()), format_func=lambda x: f"{x}R", key="s_rnum")
+        sub_sv = df[(df["race_date"] == sd) & (df["velodrome_name"] == sv)]
+        r_status_map = {}
+        for rn_k, g_k in sub_sv.groupby("race_number"):
+            a1_k = g_k[g_k["finish_rank"]==1]
+            if not a1_k.empty:
+                gs_k = g_k.sort_values("finish_rank")
+                r_str_k = "-".join(str(int(x)) for x in gs_k["car_number"].iloc[:3])
+                r_status_map[rn_k] = f"{rn_k}R 【🏁終了済み・結果:{r_str_k}】"
+            else:
+                r_status_map[rn_k] = f"{rn_k}R 【🚴発走前・未確定】"
+        sr = c3.selectbox("レース番号（状態）", sorted(r_status_map.keys()), format_func=lambda x: r_status_map[x], key="s_rnum")
 
         rdf = df[(df["race_date"] == sd) & (df["velodrome_name"] == sv) & (df["race_number"] == sr)].copy().sort_values("car_number")
         for k, col in [("印", "kd_mark"), ("OP印", "op_mark"), ("OP穴", "op_ana"), ("CH印", "ch_mark")]:
@@ -442,6 +461,18 @@ def main():
 
         df_pay, o3, o2 = load_payouts_and_odds(rdf["race_id"].iloc[0])
         sim_df, df_3f, df_2f, scen_df, df_pat = run_mc_and_3patterns(rdf, o3, o2)
+        rs_t1 = rdf.sort_values("finish_rank")
+        r1_t1, r2_t1, r3_t1 = rs_t1[rs_t1["finish_rank"]==1], rs_t1[rs_t1["finish_rank"]==2], rs_t1[rs_t1["finish_rank"]==3]
+        if not r1_t1.empty:
+            c1_s = f"{CAR_BADGE.get(int(r1_t1.iloc[0]['car_number']),'')} {r1_t1.iloc[0]['rider_name']}({r1_t1.iloc[0]['winning_trick'] or '-'})"
+            c2_s = f"{CAR_BADGE.get(int(r2_t1.iloc[0]['car_number']),'')} {r2_t1.iloc[0]['rider_name']}" if not r2_t1.empty else "-"
+            c3_s = f"{CAR_BADGE.get(int(r3_t1.iloc[0]['car_number']),'')} {r3_t1.iloc[0]['rider_name']}" if not r3_t1.empty else "-"
+            p2_t1, p3_t1 = df_pay[df_pay["賭け式"]=="2車複"], df_pay[df_pay["賭け式"]=="3連複"]
+            pay_s = f"2車複: {p2_t1.iloc[0]['組み合わせ']}({p2_t1.iloc[0]['払戻金_円']:,}円)" if not p2_t1.empty else "払戻未取得"
+            pay_s += f" ／ 3連複: {p3_t1.iloc[0]['組み合わせ']}({p3_t1.iloc[0]['払戻金_円']:,}円)" if not p3_t1.empty else ""
+            st.success(f"🏁 **【実際の結果：確定済み】** 🥇1着: **{c1_s}** ｜ 🥈2着: **{c2_s}** ｜ 🥉3着: **{c3_s}** 　💰 **{pay_s}**")
+        else:
+            st.warning("⏳ **【実際の結果：未確定】** 🥇1着: 未確定 ｜ 🥈2着: 未確定 ｜ 🥉3着: 未確定 　💰 確定払戻: 未確定")
         n_cars = len(rdf)
         shada_txt = f"{n_cars}車立て（{'重賞・波乱傾向' if n_cars>=9 else '標準・ライン重視'}）"
         l_str = rdf["line_formation_pred"].iloc[0] if "line_formation_pred" in rdf.columns else ""
