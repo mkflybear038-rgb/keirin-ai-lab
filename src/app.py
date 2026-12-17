@@ -265,18 +265,15 @@ def main():
         st.warning("左上の「>」メニューからデータ収集と学習を実行してください。")
         return
 
-    t_multi, t1, t2 = st.tabs(["📋 全レース一覧", "🎯 1レース詳細", "💰 回収率＆精度"])
+    t_today, t_multi, t1, t2 = st.tabs(["🔥 本日のレース", "📋 過去・日程別一覧", "🎯 1レース詳細", "💰 回収率＆精度"])
 
-    with t_multi:
-        mc1, mc2, mc3 = st.columns(3)
-        all_dates = sorted(df["race_date"].unique(), reverse=True)
-        today_str = datetime.now(JST).strftime("%Y-%m-%d")
-        def_idx = all_dates.index(today_str) if today_str in all_dates else 0
-        msd = mc1.selectbox("開催日", all_dates, index=def_idx, key="m_date")
-        msv = mc2.selectbox("競輪場", ["全競輪場まとめて表示"] + sorted(df[df["race_date"] == msd]["velodrome_name"].unique()), key="m_velo")
-        flt = mc3.selectbox("🔍 勝負レース絞り込み", ["すべて表示", "🔥 3社以上本命一致", "⭐ OP自信度★★★", "🎯 当AI本命確率40%以上", "⚡ 4社評価割れ"])
+    def render_race_list_section(target_date, key_prefix):
+        mc1, mc2 = st.columns(2)
+        velos = sorted(df[df["race_date"] == target_date]["velodrome_name"].unique())
+        msv = mc1.selectbox("競輪場", ["全競輪場まとめて表示"] + velos, key=f"{key_prefix}_velo")
+        flt = mc2.selectbox("🔍 絞り込み", ["すべて表示（確定＋未確定）", "⏳ 未確定（これから発走のみ）", "✅ 確定済み（結果ありのみ）", "🔥 3社以上本命一致", "⭐ OP自信度★★★", "🎯 当AI本命確率40%以上"], key=f"{key_prefix}_flt")
 
-        sub_df = df[df["race_date"] == msd].copy()
+        sub_df = df[df["race_date"] == target_date].copy()
         if msv != "全競輪場まとめて表示": sub_df = sub_df[sub_df["velodrome_name"] == msv]
 
         rows, cards = [], []
@@ -303,14 +300,15 @@ def main():
             agree = sum(1 for c in [kd_c, op_c, ch_c] if c == ai_c)
             judge = f"🔥{agree+1}社一致" if agree >= 2 else ("◎一部一致" if agree == 1 else "⚡評価割れ")
 
-            if flt == "🔥 3社以上本命一致" and agree < 2: continue
-            if flt == "⭐ OP自信度★★★" and "★★★" not in star: continue
-            if flt == "🎯 当AI本命確率40%以上" and ai_prob < 40.0: continue
-            if flt == "⚡ 4社評価割れ" and agree != 0: continue
-
             gs = g.sort_values("finish_rank")
             a1, a2, a3 = gs[gs["finish_rank"]==1], gs[gs["finish_rank"]==2], gs[gs["finish_rank"]==3]
             is_comp = not a1.empty
+            if flt == "⏳ 未確定（これから発走のみ）" and is_comp: continue
+            if flt == "✅ 確定済み（結果ありのみ）" and not is_comp: continue
+            if flt == "🔥 3社以上本命一致" and agree < 2: continue
+            if flt == "⭐ OP自信度★★★" and "★★★" not in star: continue
+            if flt == "🎯 当AI本命確率40%以上" and ai_prob < 40.0: continue
+
             res_123 = "未確定" if not is_comp else f"{int(a1.iloc[0]['car_number'])}-{int(a2.iloc[0]['car_number']) if not a2.empty else '-'}-{int(a3.iloc[0]['car_number']) if not a3.empty else '-'}"
             p2_r, p3_r = df_p[df_p["賭け式"] == "2車複"], df_p[df_p["賭け式"] == "3連複"]
             pay2 = f"{p2_r.iloc[0]['組み合わせ']} ({p2_r.iloc[0]['払戻金_円']:,}円)" if not p2_r.empty else "-"
@@ -320,26 +318,39 @@ def main():
             c_regs = get_car_regions(rid)
             l_h = format_line_with_region(l_raw, c_regs, as_html=True)
             l_t = format_line_with_region(l_raw, c_regs, as_html=False)
+
             cards.append({"velo": vn, "rnum": rn, "n_cars": len(g), "line_html": l_h, "grade": g["race_grade"].iloc[0], "is_comp": is_comp, "res_123": res_123, "ai_c": ai_c, "ai_name": p1["rider_name"], "ai_prob": ai_prob, "judge": judge, "star": star if star!="-" else "", "kd_c": kd_c, "op_c": op_c, "ch_c": ch_c, "c2_s": c2_s, "c3_s": c3_s, "o2_txt": o2_t, "o3_txt": o3_t, "pay2": pay2, "pay3": pay3})
             rows.append({"競輪場": vn, "R": f"{rn}R", "車立て": f"{len(g)}車", "確定並び(地域連携)": l_t, "OP星": star, "当AI本命": f"{CAR_BADGE.get(ai_c,'')} {p1['rider_name']} ({ai_prob:.0f}%)", "Kドリ": CAR_BADGE.get(kd_c, "-") if kd_c!="-" else "-", "OP_AI": CAR_BADGE.get(op_c, "-") if op_c!="-" else "-", "チャリ": CAR_BADGE.get(ch_c, "-") if ch_c!="-" else "-", "判定": judge, "2車複": f"{c2_s} ({o2_t})", "3連複": f"{c3_s} ({o3_t})", "着順": res_123, "2車複払戻": pay2, "3連複払戻": pay3, "_ai": str(ai_c)})
 
         df_r = pd.DataFrame(rows)
         if not df_r.empty:
             cr = df_r[df_r["着順"] != "未確定"]
-            if not cr.empty:
-                tc = len(cr)
+            tc = len(cr)
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("📊 レース内訳", f"確定{tc}R / 未確定{len(df_r)-tc}R")
+            if tc > 0:
                 h1 = sum(1 for _, r in cr.iterrows() if str(r["着順"]).split("-")[0] == r["_ai"])
                 h2 = sum(1 for _, r in cr.iterrows() if r["2車複"].split(" ")[0] == r["2車複払戻"].split(" ")[0] and r["2車複払戻"] != "-")
                 h3 = sum(1 for _, r in cr.iterrows() if r["3連複"].split(" ")[0] == r["3連複払戻"].split(" ")[0] and r["3連複払戻"] != "-")
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("📊 本日内訳", f"確定{tc}R / 未確定{len(df_r)-tc}R"); k2.metric("🥇 1着的中", f"{h1/tc*100:.1f}%", f"{h1}/{tc}R")
-                k3.metric("🥈 2車複的中", f"{h2/tc*100:.1f}%", f"{h2}/{tc}R"); k4.metric("🏆 3連複的中", f"{h3/tc*100:.1f}%", f"{h3}/{tc}R")
+                k2.metric("🥇 1着的中", f"{h1/tc*100:.1f}%", f"{h1}/{tc}R")
+                k3.metric("🥈 2車複的中", f"{h2/tc*100:.1f}%", f"{h2}/{tc}R")
+                k4.metric("🏆 3連複的中", f"{h3/tc*100:.1f}%", f"{h3}/{tc}R")
             if "スマホ" in view_mode:
                 for ci in cards: render_mobile_race_card(ci)
             else:
                 st.dataframe(df_r.drop(columns=["_ai"]), use_container_width=True, hide_index=True, height=900)
         else:
-            st.info("該当レースがありません。")
+            st.info("該当レースがありません（左上の管理メニューから「本日・明日の予定＆4社予想を更新」を押してください）。")
+
+    with t_today:
+        today_s = datetime.now(JST).strftime("%Y-%m-%d")
+        st.subheader(f"🔥 本日（{today_s}）の開催レース一覧")
+        render_race_list_section(today_s, "td")
+
+    with t_multi:
+        all_dates = sorted(df["race_date"].unique(), reverse=True)
+        msd = st.selectbox("開催日を選択", all_dates, key="m_date")
+        render_race_list_section(msd, "ml")
 
     with t1:
         c1, c2, c3 = st.columns(3)
