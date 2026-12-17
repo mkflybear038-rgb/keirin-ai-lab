@@ -63,7 +63,7 @@ def format_line_with_region(line_str: str, car_regs: dict = None, as_html: bool 
         regs = list(dict.fromkeys([car_regs.get(n, "") for n in nums if car_regs and car_regs.get(n)]))
         r_tag = f"({'・'.join(regs[:2])})" if regs else ""
         if as_html:
-            out.append("-".join(car_html(n) for n in nums) + f'<small style="color:#37474F;font-weight:bold;">{r_tag}</small>')
+            out.append("-".join(car_html(n) for n in nums) + f'<small style="color:#1F2937;font-weight:bold;">{r_tag}</small>')
         else:
             out.append("-".join(str(n) for n in nums) + r_tag)
     sep = " &nbsp;／&nbsp; " if as_html else " / "
@@ -213,18 +213,18 @@ def render_mobile_race_card(r_info):
     op_h = car_html(r_info['op_c']) if r_info['op_c'] != '-' else '-'
     ch_h = car_html(r_info['ch_c']) if r_info['ch_c'] != '-' else '-'
     html = f"""
-    <div style="border:1px solid #E0E0E0;border-radius:12px;padding:12px;margin-bottom:10px;background:#FFFFFF;box-shadow:0 2px 5px rgba(0,0,0,0.05);">
+    <div style="border:1px solid #E0E0E0;border-radius:12px;padding:12px;margin-bottom:10px;background:#FFFFFF;color:#111827;box-shadow:0 2px 6px rgba(0,0,0,0.08);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <span style="font-weight:800;font-size:16px;color:#1A237E;">{r_info['velo']} {r_info['rnum']}R <small style="color:#666;">({r_info['grade']})</small></span>
+        <span style="font-weight:800;font-size:16px;color:#1A237E;">{r_info['velo']} {r_info['rnum']}R <small style="color:#374151;font-weight:600;">({r_info['grade']})</small></span>
         <span style="background:{s_bg};color:{s_fg};font-weight:bold;font-size:12px;padding:2px 8px;border-radius:99px;">{s_txt}</span>
       </div>
       <div style="font-size:13px;margin-bottom:6px;">
         <b>当AI本命:</b> {car_html(r_info['ai_c'])} <b>{r_info['ai_name']}</b> ({r_info['ai_prob']:.0f}%) ｜ <span style="color:#D84315;font-weight:bold;">{r_info['judge']}</span> {r_info['star']}
       </div>
-      <div style="font-size:12px;color:#1A237E;background:#E8EAF6;padding:5px 8px;border-radius:8px;margin-bottom:5px;">
+      <div style="font-size:12px;color:#111827;background:#E8EAF6;border:1px solid #C5CAE9;padding:5px 8px;border-radius:8px;margin-bottom:5px;">
         <b>🔗 並び({r_info['n_cars']}車):</b> {r_info['line_html']}
       </div>
-      <div style="font-size:12px;color:#444;background:#F5F7FA;padding:6px 8px;border-radius:8px;margin-bottom:6px;">
+      <div style="font-size:12px;color:#111827;background:#F3F4F6;border:1px solid #E5E7EB;padding:6px 8px;border-radius:8px;margin-bottom:6px;">
         <b>4社◎比較:</b> AI:{car_html(r_info['ai_c'])} / Kドリ:{kd_h} / OP:{op_h} / チャリ:{ch_h}
       </div>
       <div style="display:flex;justify-content:space-between;font-size:13px;padding-top:4px;border-top:1px dashed #EEE;">
@@ -355,7 +355,7 @@ def main():
         n_cars = len(rdf)
         shada_txt = f"{n_cars}車立て（{'重賞・波乱傾向' if n_cars>=9 else '標準・ライン重視'}）"
         l_str = rdf["line_formation_pred"].iloc[0] if "line_formation_pred" in rdf.columns else ""
-        st.markdown(f'<div style="background:#F0F4F8;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid #1E88E5;"><b>🏟️ レース構成:</b> {shada_txt} &nbsp;｜&nbsp; <b>🔗 確定並び（ライン隊列）:</b> {format_line_with_region(l_str, get_car_regions(rdf['race_id'].iloc[0]), as_html=True)}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div style="background:#F0F4F8;color:#111827;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid #1E88E5;"><b>🏟️ レース構成:</b> {shada_txt} &nbsp;｜&nbsp; <b>🔗 確定並び（ライン隊列）:</b> {format_line_with_region(l_str, get_car_regions(rdf['race_id'].iloc[0]), as_html=True)}</div>', unsafe_allow_html=True)
         st.markdown("#### 🎯 AI厳選 3パターン予想（本命・展開・大穴）")
         st.dataframe(df_pat, use_container_width=True, hide_index=True)
 
