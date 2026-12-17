@@ -269,7 +269,10 @@ def main():
 
     with t_multi:
         mc1, mc2, mc3 = st.columns(3)
-        msd = mc1.selectbox("開催日", sorted(df["race_date"].unique(), reverse=True), key="m_date")
+        all_dates = sorted(df["race_date"].unique(), reverse=True)
+        today_str = datetime.now(JST).strftime("%Y-%m-%d")
+        def_idx = all_dates.index(today_str) if today_str in all_dates else 0
+        msd = mc1.selectbox("開催日", all_dates, index=def_idx, key="m_date")
         msv = mc2.selectbox("競輪場", ["全競輪場まとめて表示"] + sorted(df[df["race_date"] == msd]["velodrome_name"].unique()), key="m_velo")
         flt = mc3.selectbox("🔍 勝負レース絞り込み", ["すべて表示", "🔥 3社以上本命一致", "⭐ OP自信度★★★", "🎯 当AI本命確率40%以上", "⚡ 4社評価割れ"])
 
@@ -329,7 +332,7 @@ def main():
                 h2 = sum(1 for _, r in cr.iterrows() if r["2車複"].split(" ")[0] == r["2車複払戻"].split(" ")[0] and r["2車複払戻"] != "-")
                 h3 = sum(1 for _, r in cr.iterrows() if r["3連複"].split(" ")[0] == r["3連複払戻"].split(" ")[0] and r["3連複払戻"] != "-")
                 k1, k2, k3, k4 = st.columns(4)
-                k1.metric("📊 確定R", f"{tc}/{len(df_r)}R"); k2.metric("🥇 1着的中", f"{h1/tc*100:.1f}%", f"{h1}/{tc}R")
+                k1.metric("📊 本日内訳", f"確定{tc}R / 未確定{len(df_r)-tc}R"); k2.metric("🥇 1着的中", f"{h1/tc*100:.1f}%", f"{h1}/{tc}R")
                 k3.metric("🥈 2車複的中", f"{h2/tc*100:.1f}%", f"{h2}/{tc}R"); k4.metric("🏆 3連複的中", f"{h3/tc*100:.1f}%", f"{h3}/{tc}R")
             if "スマホ" in view_mode:
                 for ci in cards: render_mobile_race_card(ci)
@@ -340,7 +343,7 @@ def main():
 
     with t1:
         c1, c2, c3 = st.columns(3)
-        sd = c1.selectbox("開催日", sorted(df["race_date"].unique(), reverse=True), key="s_date")
+        sd = c1.selectbox("開催日", all_dates, index=def_idx, key="s_date")
         sv = c2.selectbox("競輪場", sorted(df[df["race_date"] == sd]["velodrome_name"].unique()), key="s_velo")
         sr = c3.selectbox("レース番号", sorted(df[(df["race_date"] == sd) & (df["velodrome_name"] == sv)]["race_number"].unique()), format_func=lambda x: f"{x}R", key="s_rnum")
 
@@ -359,9 +362,13 @@ def main():
         st.markdown("#### 🎯 AI厳選 3パターン予想（本命・展開・大穴）")
         st.dataframe(df_pat, use_container_width=True, hide_index=True)
 
+        c_regs_d = get_car_regions(rdf["race_id"].iloc[0])
         m = rdf.merge(sim_df, left_on=["car_number", "rider_name"], right_on=["車番", "選手名"]).sort_values("pred_win_prob", ascending=False).reset_index(drop=True)
+        pos_labels = {0: "単騎", 1: "①先頭", 2: "②番手", 3: "③3番手", 4: "④4番手"}
         disp = pd.DataFrame({
             "人気": [f"{i+1}番" for i in range(len(m))], "車番": [CAR_BADGE.get(int(c), str(c)) for c in m["car_number"]], "選手名": m["rider_name"],
+            "出身(地区)": [f"{c_regs_d.get(int(c),('',''))[0]}({c_regs_d.get(int(c),('',''))[1]})" if c_regs_d.get(int(c),('',''))[0] else "-" for c in m["car_number"]],
+            "ライン役割": ["単騎" if int(sz)<=1 else f"{pos_labels.get(int(ps), str(ps)+'番手')}({int(sz)}車)" for sz, ps in zip(m.get("line_size", [1]*len(m)), m.get("line_pos", [0]*len(m)))],
             "Kドリ": m["kd_mark"], "OP的": m["op_mark"], "OP穴": m["op_ana"], "チャリ": m["ch_mark"],
             "1着率(%)": np.round(m["pred_win_prob"]*100, 1), "3着内(%)": m["3着以内率(%)"],
             "着順": ["未確定" if pd.isna(r) else f"{int(r)}着" for r in m["finish_rank"]]
